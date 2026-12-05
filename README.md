@@ -145,3 +145,38 @@ Tests: `bash tests/run_tests.sh` (host tests with stubs, not target-board compil
 Tests: added RIGHT-mode simulations, including +15° camera pan, motor bias, and search, plus high-speed simulations at 95–105 PWM. All passed. Simulations also passed when the camera-frame interval was changed to the measured 270 ms.
 
 Not yet verified: these changes have only been exercised with host stubs and simulation. They have not been run on the car or target boards, nor compiled with avr-gcc.
+
+## Update 7: Separate left / right tuning, close-range safety, faster driving (log12-14, log_1 / log_2)
+
+Test layout used from here on: start (camera) to first green about 50 cm, signs 50 cm apart, red 50 cm after the last green; log_1 / log_2 are a 5 m track (9 green + 1 red). log_1 = signs on the left (finished, stopped about 46 cm beyond the red), log_2 = signs on the right (the car drove into a sign).
+
+What the logs show:
+
+1. **Motor pull and steering gain.** The car pulls left in every run. Regression of yaw rate against the wheel difference (logs 12, 13, 14) shows that the car goes straight at `pwm_r - pwm_l` of about -13 at 65 PWM (about -0.2 x speed) and that it turns only 0.33 deg/s per PWM of wheel difference. With the old gain (0.8 PWM per degree) the car therefore kept a heading error of about 9 degrees in APPROACH, where there is no integral term. On the left side the pull is towards the signs, on the right side it is away from them.
+2. **log_2 (right side, crash).** The car first drifted left (yaw +12 deg, y = +26 cm, i.e. about 50 cm from the row). While it approached, the estimated sideways position of the target moved from y = -5.7 cm to y = -43 cm, although the row is straight (the last camera frames put the sign at about y = -26 cm). The old rule ignored the sign during the last 25 cm and drove on the stale estimate, so the planned path passed about 7 cm from the sign, while the camera showed the sign straight ahead (cx about 460, width 150 -> 560 permille) for about 1.5 s.
+3. **Width-based distance.** From camera_2 / log_2: a sign is about 10 cm wide in the image at 25-30 cm but only about 7.5 cm wide at 40-90 cm (edge pixels are lost). A distance that is too long pushes the estimated sign away along the line of sight, i.e. farther sideways. Signs 50 cm apart also merge into one wide blob when seen along the row, so a wide blob is not always a near sign.
+4. **Right-side red** is only 30-40 permille wide and fades early (log13), so the old rule stopped about 130 cm beyond it.
+
+Changes (UNO only; `DragRace_UNO/*`):
+
+- **Left and right have their own numbers** (`SIDE_TUNE[2]` in `MapConfig.h`): steering trim (left -6, right -7 PWM at 65 PWM, scaled with the actual speed because the pull grows with speed), red-stop rule (`redMinW`, `redEdgeMin`, `redAheadCm`; the left side keeps the old width-based stop, the right side uses a vanish rule: red seen at least 25 permille wide, then gone, stop 90 + 10 cm after the last position where it was seen), and an extra sideways clearance on the right (`clearAdd` = +6 cm).
+- **Heading gain 0.8 -> 2.5 PWM/deg** (time constant about 0.6 s). It also makes a wrong gyro sign show up within about 6 s in the simulation (with 2.0 it took 15 s).
+- **Green distance factor `GREEN_WIDTH_K` = 0.8** (the web "Sign width" stays 10 and the red estimate is unchanged). It errs on the near side, which is the safe side.
+- **Close-range override:** a view of the target sign between 20 and 70 cm now replaces the stored estimate (weight 0.8), also in the last 25 cm.
+- **Row prior:** a far estimate of the next sign may not be sideways of the previous sign by more than `ROW_BASE_CM + ROW_SLOPE x distance` (10 cm + 0.2 x distance).
+- **Guard:** a sign closer than 60 cm whose sideways offset from the car heading is below 12 cm makes the car steer 30 degrees away (towards the lane side) for 0.7 s at half speed, renewed by every frame that still sees it. In a replay of the real log_2 frames it fires at x = 346 (the car stopped at x = 368 after hitting the sign). It also fires about once in the left replays (merged blobs) and then only increases the clearance.
+- **Speed:** default cruise 65 -> 80 PWM (the web page default is 80 after re-flashing the ESP32; otherwise type it into the Speed field). The simulation passes 76-84 PWM and 95-105 PWM, also with the slow camera.
+
+Tests: the simulation now uses the measured turn response (0.28 of an ideal differential drive), a 0.12 s motor lag, a 35 % far-range width loss for green signs, 10 cm world signs and extra variants (fast 80 / fast 95-105 with pull and far-range width loss, both sides). `bash tests/run_tests.sh` passes. Replays of the real logs (log12, log14, log_1 = left; log13, log_2 = right) were used to check the red stop rule and the guard open-loop only; the car path itself cannot be replayed.
+
+Not verified: none of this has run on the car or been compiled with avr-gcc. The sideways position of the signs in the real world was not measured, so the estimate of -26 cm for log_2 is derived from the last frames only.
+
+## Update 8 (log16 / camera14, target on the LEFT: car first drifted away to 60-70 cm, then swung back)
+
+- **Cause:** the new "guard" (Update 7) fired on the very first frames. The first signs of the row, 50 cm apart, merge into one wide blob that looks close and in the path (d about 46 cm, offset 7 cm). The guard then turned the car 30 degrees to the right with saturated steering (yaw 0 -> -54 deg, y = -31 cm), so the car left the 20-30 cm lane, and only came back later in a big curve.
+- **Fix (`GreenGuide.h`, `MapConfig.h`):**
+  - The guard fires only if the blob is in the path and closer than `GUARD_RANGE_CM` (45 cm) AND either nearer than `GUARD_SURE_CM` (28 cm), or its width has grown by `GUARD_GROW_K` (1.08) since the previous in-path frame (tracked from `GUARD_TRACK_CM` = 90 cm). A merged blob that does not grow no longer triggers it.
+  - The guard heading is lane + `GUARD_TURN_DEG` (20 deg), never more than `GUARD_MAX_DEV_DEG` (25 deg) from the lane heading.
+- **Replay of the real logs (open loop):** log16 / camera14 at the fitted camera delay: no guard at the start any more. The right-side crash log still triggers the guard at x about 351 cm; the earlier left logs show the same triggers as before (only real, growing signs).
+- **Tests:** `tests/run_tests.sh` passes; the simulation rows equal the Update 7 results (the extra growth rule was loosened with the 28 cm "sure" distance, because 1.12 growth alone let 2 of 300 far-shrink rows touch a sign).
+- **Not verified:** nothing has run on the car. The right side with enough room, and the true sideways distance by ruler, are still untested. Re-flash the UNO only.

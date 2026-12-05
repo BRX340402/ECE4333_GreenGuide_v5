@@ -57,7 +57,8 @@ void resetRace(){
 void armRace(int speed,int signCm,int clearCm,int gapCm,int pan,int side){
  resetRace();pose.zero(millis());
  mir=side?-1.0f:1.0f;
- cruise=constrain(speed,45,MAX_TRIAL_PWM);drivePan=(int8_t)(pan*(int)mir);   // pan: + = towards the signs
+ guide.setSide(side?1:0);
+ cruise=constrain(speed,45,MAX_TRIAL_PWM);drivePan=(int8_t)(constrain(pan+guide.tune.panAdd,-30,45)*(int)mir);   // pan: + = towards the signs
  guide.signCm=signCm;guide.clearCm=clearCm;guide.gapCm=gapCm;
  guide.begin(0,0,0);
  lastCameraAt=millis();raceAt=millis();
@@ -159,8 +160,9 @@ void updateRace(uint32_t now){
  float dts=(float)(now-headAt)*0.001f;headAt=now;if(dts>0.2f)dts=0.2f;
  float ae=err<0?-err:err;
  if((guide.phase==G_PASS||guide.phase==G_SEEK)&&ae<12.0f){headI+=err*HEADING_I_PWM_PER_DEG_S*dts;if(headI>MAX_INTEGRAL_PWM)headI=MAX_INTEGRAL_PWM;else if(headI<-MAX_INTEGRAL_PWM)headI=-MAX_INTEGRAL_PWM;}
- int steer=constrain((int)(err*HEADING_PWM_PER_DEG+headI),-MAX_CORRECTION_PWM,MAX_CORRECTION_PWM);
  int speed=(int)(cruise*k);
+ // the pull of the motors grows with the speed (log12-14: wheel difference about -0.2 x speed keeps the car straight), so the trim is given for 65 PWM and scaled
+ int steer=constrain((int)(err*HEADING_PWM_PER_DEG+headI+guide.tune.trimPwm*(float)speed*(1.0f/65.0f)),-MAX_CORRECTION_PWM,MAX_CORRECTION_PWM);
  outputMotors(speed-steer,speed+steer); // steer > 0 turns left
 }
 

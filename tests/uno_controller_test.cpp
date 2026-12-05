@@ -15,7 +15,7 @@ int main(){
  assert(race==FAULT&&errorCode==SEARCH_FAILED&&motorL==0&&motorR==0);
  // a GREEN sign on the left: two frames -> APPROACH, the car steers left towards the point right of the sign
  arm();test_ms=1100;
- acceptCamera(400,300,60,0,0,0,1);test_ms=1250;acceptCamera(400,300,60,0,0,0,2);
+ acceptCamera(400,150,60,0,0,0,1);test_ms=1250;acceptCamera(400,150,60,0,0,0,2);
  assert(guide.phase==G_APPROACH&&guide.kind==1);
  lastCameraAt=test_ms;updateRace(test_ms);assert(motorR>motorL);                  // turning left
  // the RED sign directly ahead of the car, passed on the right, then stop
@@ -25,5 +25,11 @@ int main(){
  pose.x=guide.tx-5;pose.y=-25;lastCameraAt=test_ms;updateRace(test_ms);assert(guide.phase==G_PASS);
  pose.x=guide.tx+PASS_MARGIN_CM+5;lastCameraAt=test_ms;updateRace(test_ms);
  assert(race==FINISHED&&errorCode==OK&&motorL==0&&motorR==0&&guide.phase==G_DONE);
+ // signs on the RIGHT: the same picture mirrored turns the car right, and its steering carries the right-side trim
+ pose.gyro=true;pose.calibrating=false;test_ms=5000;armRace(65,10,25,150,0,1);test_ms=5400;   // the camera image is ignored while the pan servo is still moving
+ acceptCamera(400,850,60,0,0,0,11);test_ms=5550;acceptCamera(400,850,60,0,0,0,12);
+ assert(guide.phase==G_APPROACH&&guide.kind==1&&mir<0);
+ lastCameraAt=test_ms;updateRace(test_ms);assert(motorL>motorR);                  // turning right
+ assert(drivePan==(int8_t)(-SIDE_TUNE[1].panAdd));                                 // extra pan towards the right-hand signs
  puts("UNO controller: straight seek, approach, red pass + stop, search fault, safety stops PASS");
 }

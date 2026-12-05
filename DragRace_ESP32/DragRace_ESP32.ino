@@ -198,7 +198,7 @@ code,pre{white-space:pre-wrap;overflow-wrap:anywhere}a{color:#1765c1}small{color
 </style></head><body><h2>ECE 4333 &mdash; Green Sign Row / Red Finish</h2>
 <p>The car keeps the GREEN signs on its LEFT (or RIGHT, see the setting below), passes each one on the opposite side along a straight line, then looks for the next one. After it has passed the RED sign it stops.</p>
 <section><h3>Control</h3>
-<label>Speed (PWM 45&ndash;105): <input id="speed" type="number" min="45" max="105" value="65"></label>
+<label>Speed (PWM 45&ndash;105): <input id="speed" type="number" min="45" max="105" value="80"></label>
 <label>Sign width (cm): <input id="sign" type="number" min="3" max="40" value="10"></label>
 <label>Side clearance (cm): <input id="clear" type="number" min="5" max="60" value="25"></label>
 <label>Max straight run without a sign (cm): <input id="gap" type="number" min="40" max="400" value="150"></label>
