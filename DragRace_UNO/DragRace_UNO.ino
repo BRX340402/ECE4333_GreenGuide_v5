@@ -29,7 +29,6 @@ uint32_t lastCameraAt=0,raceAt=0;
 uint32_t lastSampleAt=0,lastStatusAt=0,stoppedMotorsAt=0;
 uint16_t logDrops=0;
 // gyro direction check: yaw turned by the wheel commands (model) vs yaw measured by the gyro, per 1 s window
-bool gyroVerified=false; // set once the gyro has answered a commanded turn in the right direction (a wrong gyro sign must never wind the integral up)
 float headI=0;uint32_t headAt=0; // heading integral (PWM) and its time stamp
 uint32_t chkAt=0,chkLast=0;float chkModel=0,chkGyro=0;
 // search (camera sweep, then a slow turn of the car)
@@ -63,7 +62,7 @@ void armRace(int speed,int signCm,int clearCm,int gapCm,int pan,int side){
  guide.begin(0,0,0);
  lastCameraAt=millis();raceAt=millis();
  chkAt=chkLast=millis();chkModel=0;chkGyro=pose.yawDegrees;
- headI=MOTOR_BIAS_PRIOR_PWM;headAt=millis();gyroVerified=false;
+ headI=0;headAt=millis();
 
  race=RUN;panSet(drivePan); // the web START button is the only start signal
 }
@@ -145,7 +144,6 @@ void updateRace(uint32_t now){
  if(uint32_t(now-chkAt)>=1000){
   float gd=pose.yawDegrees-chkGyro;
   if(fabs(chkModel)>20.0f&&fabs(gd)>6.0f&&((chkModel>0)!=(gd>0))){stopWith(GYRO_SIGN_WRONG);return;}
-  if(fabs(chkModel)>12.0f&&fabs(gd)>3.0f&&((chkModel>0)==(gd>0)))gyroVerified=true;
   chkAt=now;chkModel=0;chkGyro=pose.yawDegrees;
  }
  if(guide.phase==G_SEARCH){runSearch(now);return;} // a found sign (acceptCamera) leaves SEARCH
@@ -157,14 +155,10 @@ void updateRace(uint32_t now){
  panSet(drivePan);
  float err=GreenGuide::wrap(want-pose.yawDegrees);
  // integral term: the motors pull to one side (log6/log7: yaw crept to +8..+15 deg although the left wheel was 15 PWM faster).
- // It learns this steady bias in every phase while the heading error is small (log11: the first sign was seen after 13 cm, so a SEEK-only integral never learned anything and the car walked away from the signs).
+ // It learns this steady bias on the straight parts (SEEK / PASS, wanted heading = lane) while the error is small, and keeps it in between.
  float dts=(float)(now-headAt)*0.001f;headAt=now;if(dts>0.2f)dts=0.2f;
  float ae=err<0?-err:err;
- bool straightPhase=guide.phase==G_PASS||guide.phase==G_SEEK||(guide.phase==G_APPROACH&&guide.passed>=1);   // wanted heading = the straight lane
- if((straightPhase||(guide.phase==G_APPROACH&&gyroVerified))&&ae<12.0f){   // first approach: only once the gyro direction has been confirmed
-  float lim=straightPhase?(float)MAX_INTEGRAL_PWM:(float)APPROACH_INTEGRAL_PWM;
-  headI+=err*HEADING_I_PWM_PER_DEG_S*dts;if(headI>lim)headI=lim;else if(headI<-lim)headI=-lim;
- }
+ if((guide.phase==G_PASS||guide.phase==G_SEEK)&&ae<12.0f){headI+=err*HEADING_I_PWM_PER_DEG_S*dts;if(headI>MAX_INTEGRAL_PWM)headI=MAX_INTEGRAL_PWM;else if(headI<-MAX_INTEGRAL_PWM)headI=-MAX_INTEGRAL_PWM;}
  int steer=constrain((int)(err*HEADING_PWM_PER_DEG+headI),-MAX_CORRECTION_PWM,MAX_CORRECTION_PWM);
  int speed=(int)(cruise*k);
  outputMotors(speed-steer,speed+steer); // steer > 0 turns left

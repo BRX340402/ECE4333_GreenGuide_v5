@@ -116,23 +116,12 @@ struct GreenGuide {
   }else if(phase==G_APPROACH){
    float rx=laneS,ry=-laneC;                          // unit vector to the RIGHT of the lane
    float ax=tx+clearCm*rx,ay=ty+clearCm*ry;           // aim point beside the sign
-   bool rowHold=ROW_HOLD_ON&&passed>=1;                            // after the first sign: keep the same sideways line (straight), no more S-curves
-   if(rowHold){
-    // The row is straight: keep the line the car already holds as long as the gap to the next sign stays within clearance +/- tolerance;
-    // only when it drifts outside that band the line is moved just enough to get back to its edge. No steering to an aim point -> no S-curves.
-    float want=cross(tx,ty)-clearCm,tol=ROW_TOL_K*clearCm;
-    if(lineCross<want-tol)lineCross=want-tol;else if(lineCross>want+tol)lineCross=want+tol;
-   }else{
-    float dx=ax-x,dy=ay-y,dT=sqrtf(dx*dx+dy*dy);
-    float ang=atan2f(dy,dx)*57.29578f;
-    float w=dT/30.0f;if(w>1)w=1;                      // close to the aim point: blend to the lane heading
-    float dev=w*wrap(ang-laneDeg);
-    wantDeg=laneDeg+dev;
-   }
-   float dxs=ax-x,dys=ay-y,dTs=sqrtf(dxs*dxs+dys*dys);
-   if(s-tS>=-PASS_SWITCH_CM||(!rowHold&&dTs<8.0f)){
+   float dx=ax-x,dy=ay-y,dT=sqrtf(dx*dx+dy*dy);
+   float ang=atan2f(dy,dx)*57.29578f;
+   float w=dT/30.0f;if(w>1)w=1;                       // close to the aim point: blend to the lane heading
+   wantDeg=laneDeg+w*wrap(ang-laneDeg);
+   if(s-tS>=-PASS_SWITCH_CM||dT<8.0f){
     phase=G_PASS;passStartS=s;
-    float qx=s*laneC-lineCross*laneS,qy=s*laneS+lineCross*laneC;   // the held line, as a world point beside the car
     if(havePrev&&LANE_LEARN_GAIN>0.0f){ // the row itself defines the lane: cancels slow gyro drift (smoothed, limited)
      float ex=tx-px,ey=ty-py;
      if(ex*ex+ey*ey>50.0f*50.0f){
@@ -141,9 +130,7 @@ struct GreenGuide {
       laneDeg=wrap(laneDeg+LANE_LEARN_GAIN*dl);laneC=cosf(laneDeg*0.0174533f);laneS=sinf(laneDeg*0.0174533f);
      }
     }
-    if(rowHold){
-     lineCross=cross(qx,qy);                          // same line in the (possibly turned) lane frame
-    }else lineCross=cross(x,y);                        // first sign: hold the sideways position reached beside it
+    lineCross=cross(x,y);                             // hold the sideways position the car has now (not the biased aim estimate)
    }
   }else if(phase==G_PASS){
    if(s-tS>=(kind==2?(redGone?RED_VANISH_MARGIN_CM:RED_PASS_MARGIN_CM):PASS_MARGIN_CM)||s-passStartS>PASS_LIMIT_CM){
@@ -156,7 +143,7 @@ struct GreenGuide {
     }
    }
   }
-  if(phase==G_SEEK||phase==G_PASS||(phase==G_APPROACH&&passed>=1)){
+  if(phase==G_SEEK||phase==G_PASS){
    float c=LINE_GAIN_DEG_PER_CM*(lineCross-cross(x,y));
    if(c>LINE_MAX_DEG)c=LINE_MAX_DEG;else if(c<-LINE_MAX_DEG)c=-LINE_MAX_DEG;
    wantDeg+=c;

@@ -32,18 +32,14 @@ static const float PASS_LIMIT_CM=120.0f;
 // Steering: positive correction turns left (left wheel slower, right wheel faster).
 // Lateral hold: while SEEK / PASS the car keeps the sideways position (cross-track) it had at the aim point beside the last sign, so a
 // steady one-sided pull of the motors can no longer walk it into the signs (log8 / log9: yaw +8 deg for 6 s = 13 cm sideways).
-static const float LINE_GAIN_DEG_PER_CM=0.8f;
-static const float LINE_MAX_DEG=14.0f;
-static const float LANE_LEARN_GAIN=0.8f;    // how fast the lane follows the direction of the sign row (the row estimates diverge 3-5 deg from the start heading in every log)
-static const bool ROW_HOLD_ON=true;
-static const float ROW_TOL_K=0.3f;          // tolerance band around the clearance (x clearance) inside which the car just keeps its straight line
+static const float LINE_GAIN_DEG_PER_CM=0.5f;
+static const float LINE_MAX_DEG=10.0f;
+static const float LANE_LEARN_GAIN=0.6f;    // how fast the lane follows the direction of the sign row (the row estimates diverge 3-5 deg from the start heading in every log)
 static const float RED_SPEED_K=0.70f;       // speed factor while the RED sign is the target: stops more precisely at high cruise PWM
 static const float HEADING_PWM_PER_DEG=0.8f;
 static const int MAX_CORRECTION_PWM=45;
 static const float HEADING_I_PWM_PER_DEG_S=1.0f; // integral term: removes a steady one-sided drift of the motors (0 = off)
 static const int MAX_INTEGRAL_PWM=28;
-static const int APPROACH_INTEGRAL_PWM=14;   // smaller limit while steering to the FIRST sign
-static const float MOTOR_BIAS_PRIOR_PWM=0.0f;   // start value of the integral: in every log the car pulls to the LEFT (steer -8 PWM needed); the integral learns the rest
 static const float MAX_SIGN_RIGHT_DEG=10.0f;   // a blob more than this to the RIGHT of the car heading (camera pan included) is not a sign
 // RED stop (measured with log3 / log4 on the real car):
 static const float RED_PASS_MARGIN_CM=40.0f;    // red target taken from the width estimate: stop this far beyond the estimated red (estimate is ~15 cm too near, so this is ~20-25 cm past the real board)

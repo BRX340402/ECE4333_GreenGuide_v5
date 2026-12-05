@@ -15,7 +15,7 @@ int main(){
  assert(race==FAULT&&errorCode==SEARCH_FAILED&&motorL==0&&motorR==0);
  // a GREEN sign on the left: two frames -> APPROACH, the car steers left towards the point right of the sign
  arm();test_ms=1100;
- acceptCamera(400,150,60,0,0,0,1);test_ms=1250;acceptCamera(400,150,60,0,0,0,2);
+ acceptCamera(400,300,60,0,0,0,1);test_ms=1250;acceptCamera(400,300,60,0,0,0,2);
  assert(guide.phase==G_APPROACH&&guide.kind==1);
  lastCameraAt=test_ms;updateRace(test_ms);assert(motorR>motorL);                  // turning left
  // the RED sign directly ahead of the car, passed on the right, then stop

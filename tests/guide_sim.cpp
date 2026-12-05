@@ -129,7 +129,7 @@ int main(){setvbuf(stdout,0,_IONBF,0);if(!getenv("SKIP_SEARCH"))searchTest();if(
   bool harsh=v.drift>1.0||v.jitter>10||v.pan>0||strstr(v.name,"noise")||strstr(v.name,"bias")||strstr(v.name,"narrow")||strstr(v.name,"oblique")||strstr(v.name,"vanishes")||strstr(v.name,"clutter")||gSide||gFast;   // deliberately pessimistic variants: >=98 % required
   bool info=strstr(v.name,"red same size")||strstr(v.name,"oblique")||strstr(v.name,"narrow red 0.35");   // informational: red as big as green (wrong RED_SIZE_RATIO) / strongly turned boards = known limitations (README)
   if(info)printf("  (informational, not asserted)\n");
-  else if(strstr(v.name,"rough row")?ok*100<total*95:(harsh?ok*100<total*98:ok!=total))allOk=0;   // rough row = rows turned up to 14 deg with 8 cm jitter: far worse than a taped row, >=95 % is enough
+  else if(harsh?ok*100<total*98:ok!=total)allOk=0;
  }
  assert(allOk);
  puts("GreenGuide closed-loop simulation PASS");
