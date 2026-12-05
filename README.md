@@ -1,147 +1,147 @@
-# ECE 4333 — 绿色指示牌沿右侧通过 / 红牌后停车 (v5, GreenGuide)
+# ECE 4333 — Pass Green Signs on the Right and Stop After the Red Sign (v5, GreenGuide)
 
-在 v4（GREEN 起跑 / RED 停车）基础上重写了导航：赛道就是**一排绿色指示牌，最后一块是红色**。小车把绿牌放在**左边**，从每块牌的**右侧**直线通过，然后寻找下一块；通过红牌后停车。
-没有超声波、没有黑线循迹、没有 STOP 牌识别。UNO 固件 `UV=63`，ESP32 与之配套（两个必须一起烧）。
+Navigation was rewritten from v4 (GREEN to start / RED to stop): the course is **a row of green signs ending with a red sign**. The car keeps the green signs **on its left**, drives straight past **the right side** of each sign, and then looks for the next one. It stops after passing the red sign.
 
-## v4 为什么会"绕圈 / 不前进"（已修）
+There is no ultrasonic sensing, black-line following, or STOP-sign recognition. The UNO firmware version is `UV=63`, with matching ESP32 firmware; **flash both boards together**.
 
-| v4 问题 | v5 做法 |
+## Why v4 Would Circle or Fail to Move Forward (Fixed)
+
+| v4 issue | v5 behavior |
 |---|---|
-| 绿色只当起跑信号，之后被忽略，转向只靠黑线和航向 0° | 绿牌位置直接决定路径（见下） |
-| ESP32 只发"有无颜色"，UNO 不知道牌的位置/距离 | 新 N261 包：绿/红色块的像素数、中心 x、宽度（千分比） |
-| 红绿同框判为"歧义"并故障停车 | 红、绿分别检测，红牌不会再因为旁边有绿牌而停车 |
-| 看到红色立刻停车 | 红牌也按"右侧通过"处理，**通过后**才停车 |
-| 超声波 35 cm 内停车 | 已移除 |
-| 500 cm 里程上限 | 已移除，改为"两块牌之间最长直行距离"（网页设置） |
+| Green was only a start signal and was ignored afterward; steering relied on the black line and a heading of 0°. | Green-sign positions directly determine the path, as described below. |
+| The ESP32 only reported whether a color was present, so the UNO did not know a sign's position or distance. | The new N261 packet reports the pixel count, center x-coordinate, and width of green/red blobs, with position and width expressed in parts per thousand. |
+| Red and green in the same frame were treated as ambiguous, causing a fault stop. | Red and green are detected separately; green next to a red sign no longer causes an ambiguity stop. |
+| The car stopped as soon as it saw red. | The car also passes the red sign on the right and stops **after passing it**. |
+| Ultrasonic sensing stopped the car within 35 cm. | Removed. |
+| Travel was limited to 500 cm. | Replaced with a web setting for the maximum straight-line distance between signs. |
 
-## 路径是怎么走的（GreenGuide.h）
+## How the Path Works (`GreenGuide.h`)
 
-1. **SEEK** 沿起点航向（陀螺仪锁定）直行，等待牌进入视野（连续 2 帧一致才确认）。
-2. **APPROACH** 目标点 = 牌的位置 + 向**右** `Side clearance` cm。牌位置存在世界坐标里，车朝这个固定点走，所以不会"盯着牌打转"。离牌 25 cm 内不再更新估计（太近时误差大），距离估计取离牌最近的一次。
-3. **PASS** 离牌约 12 cm 起，**锁定车道航向直线行驶**，不再看牌，直到相机越过牌 50 cm（车长 + 距离误差余量）才算通过。
-4. 记住这块牌的位置：之后看到的颜色如果在它后面/旁边（< 12 cm 之后）一律忽略，不会回头。通过期间已经看到的下一块牌会被记住，PASS 结束直接转入 APPROACH。
-5. 再回到 SEEK。**红牌**走同样流程，PASS 结束后 DONE，电机停止，状态 FINISHED。
-6. 直行超过 `Max straight run` 仍没看到牌 → **SEARCH**：停车，摄像头舵机依次转 0/+35/−35/+55/−55°（每个位置 0.9 s），再不行就车身慢速向左转（最多 200°），仍找不到 → 故障 `NO SIGN FOUND` 并停车。
-7. 车道方向随牌排的方向缓慢修正（平滑、限幅），抵消陀螺仪漂移。切到被截断在画面边缘的牌时，SEEK 会朝该方向偏转 15° 去看全。
+1. **SEEK:** Drive straight along the starting heading, held by the gyro, until a sign enters view. Detection must be consistent for two consecutive frames before confirmation.
+2. **APPROACH:** Set the target point to the sign's position plus `Side clearance` cm **to the right**. The sign position is stored in world coordinates, and the car drives toward this fixed point, preventing it from circling while staring at the sign. Stop updating the estimate within 25 cm of the sign because close-range estimates are less reliable; retain the distance estimate from the closest observation.
+3. **PASS:** Starting about 12 cm before the sign, **lock the lane heading and drive straight**, ignoring the sign until the camera is 50 cm beyond it. This allowance covers the car's length and distance-estimation error.
+4. Remember the sign's position. Later detections behind or beside that sign, or less than 12 cm beyond it, are ignored so the car does not turn back. If the next sign is seen during PASS, remember it and transition directly to APPROACH when PASS ends.
+5. Otherwise, return to SEEK. A **red sign** follows the same sequence, but completing PASS enters DONE, stops the motors, and sets the state to FINISHED.
+6. If the car exceeds `Max straight run` without finding a sign, enter **SEARCH**: stop and scan the camera servo through 0/+35/−35/+55/−55°, holding each position for 0.9 s. If that fails, rotate the car slowly left by up to 200°. If no sign is found, stop with the fault `NO SIGN FOUND`.
+7. Slowly adjust the lane direction toward the direction of the sign row, with smoothing and limits, to compensate for gyro drift. When switching to a sign clipped by the image edge, SEEK turns 15° toward it to bring the whole sign into view.
 
-## 网页（http://192.168.4.1/，Wi-Fi `ECE4333_GREENRED` / `12345678`，全英文）
+## Web Interface
 
-- **Control**：Speed、Sign width（牌的真实宽度，所有距离估计都按它缩放）、Side clearance、Max straight run、Camera pan while driving，START / STOP CAR。START 立即出发，车不会自己起步。
-- **Camera detection (live)**：GREEN / RED 是否检测到（含方位、估计距离）、预览图上的虚线检测窗口和彩色色块框、**Resolution** 选择（160×120 / 320×240 / 400×296 / 640×480 / 800×600，切换失败会自动还原）。
-- **Gyro**：实时 Yaw、**陀螺仪方向**（左转 = + 或 −，保存在 ESP32，UNO 重启后自动重发）、**Zero heading and position**、**Re-measure gyro bias**。仅在 IDLE 时可用。
-- **Race telemetry**、日志 CSV、摄像头 CSV、路径 + 牌位置 SVG（自动缩放）。
+Open `http://192.168.4.1/` after connecting to Wi-Fi **`ECE4333_GREENRED`**, password **`12345678`**. The interface is entirely in English.
 
-## 上车前必须做的几步
+- **Control:** Speed, Sign width (the physical sign width used to scale distance estimates; see the later calibration notes), Side clearance, Max straight run, Camera pan while driving, START, and STOP CAR. START begins driving immediately; the car never starts on its own.
+- **Camera detection (live):** GREEN / RED detection status, including bearing and estimated distance; a dashed detection window and colored blob boxes on the preview; and **Resolution** selection (160×120 / 320×240 / 400×296 / 640×480 / 800×600). A failed resolution change automatically reverts.
+- **Gyro:** Live Yaw, **gyro direction** (left turn = positive or negative, saved on the ESP32 and resent automatically after a UNO restart), **Zero heading and position**, and **Re-measure gyro bias**. These controls are available only in IDLE.
+- **Race telemetry**, log CSV, camera CSV, and an automatically scaled SVG showing the path and sign positions.
 
-1. 小车静止上电，等陀螺仪标定完成；网页 Gyro 里**手把车头向左转，Yaw 必须变正**，否则切换方向。
-2. 把一块牌放在已知距离（如 100 cm），看网页 GREEN 行 "about N cm"，不准就改 **Sign width**（估计距离 ∝ 该值）。
-3. 若镜头是广角，改 `MapConfig.h` 的 `FOCAL_PM`（= 500 / tan(水平视角/2)）。当前 866 对应约 60°。
-4. 先架空车轮验证转向方向（牌在左时左轮应慢、右轮快向左转）和舵机 `PAN_DIR`。
+## Required Checks Before Driving
 
-## 测试（`bash tests/run_tests.sh`）
+1. Power on with the car stationary and wait for gyro calibration. In the web interface's Gyro section, **turn the car left by hand; Yaw must become positive**. Change the direction setting if it does not.
+2. Place a sign at a known distance, such as 100 cm, and check the GREEN row's "about N cm" reading. Adjust **Sign width** if needed; estimated distance is proportional to this value.
+3. For a wide-angle lens, adjust `FOCAL_PM` in `MapConfig.h`: `FOCAL_PM = 500 / tan(horizontal field of view / 2)`. The current value of 866 corresponds to approximately 60°.
+4. Lift the wheels off the ground first and verify steering direction: with a sign to the left, the left wheel should run slower and the right wheel faster, turning the car left. Also check the servo's `PAN_DIR`.
 
-- `guide_sim.cpp`：把**真实的 DragRace_UNO.ino** 放进闭环仿真（车、相机、陀螺漂移、里程误差 10%、牌宽/焦距误差、相机延迟、画面边缘截断都故意和固件模型不一致），随机排列绿牌（间距 50–170 cm（另有 90–210 cm 的宽间距变体）、±5° 斜排、±8 cm 抖动、起点偏角/偏位）：默认参数 300/300 次完整通过，每块牌右侧通过（最近侧向间隔 17.9 cm）、通过红牌后停车；另有强陀螺漂移、粗糙排列等压力变体。另测了"牌在视野外 → 摄像头扫描找到"和"场地没有牌 → 搜索失败后停车"。
-- `esp_contract_test.cpp`：合成图像 → ESP32 检出绿/红色块 → 生成 N261 包（含 160×120、800×600 缩放、空画面）；UNO 接收同一个包；ESP32 解析 UNO 的 N221/N230。
-- `uart_contract_test.cpp`、`uno_controller_test.cpp`：启动参数范围、STOP、陀螺仪方向/归零、故障停车。
-- `check_boot.py`：先开 Wi-Fi 再初始化摄像头、网页功能齐全、全英文、UNO 不含超声波/红外循迹。
+## Tests (`bash tests/run_tests.sh`)
 
-**这些是在电脑上用桩库跑的，不是目标硬件编译。** 本环境没有 avr-gcc，所以 UNO 的 Flash/SRAM 占用**没有实测**——请在 Arduino IDE 里编译一次看占用（移除了超声波、红外、黑线和 RaceGate，新增了 GreenGuide 与几个三角函数）。
+- `guide_sim.cpp`: Runs the **actual `DragRace_UNO.ino`** in a closed-loop simulation. The simulated car, camera, gyro drift, 10% odometry error, sign-width/focal-length errors, camera latency, and image-edge clipping deliberately differ from the firmware model. Randomized green-sign layouts use 50–170 cm spacing, with a separate 90–210 cm wide-spacing variant, row angles of ±5°, ±8 cm position jitter, and starting heading/position offsets. With default parameters, all 300/300 runs completed, passing every sign on the right (minimum lateral clearance: 17.9 cm) and stopping after the red sign. Stress variants include strong gyro drift and irregular layouts. Additional cases check that the camera scan finds a sign outside the initial field of view and that an empty course results in a stop after an unsuccessful search.
+- `esp_contract_test.cpp`: Feeds synthetic images into the ESP32 green/red blob detector and generates N261 packets, including 160×120 and 800×600 scaling and empty frames. The UNO receives the same packet, and the ESP32 parses the UNO's N221/N230 packets.
+- `uart_contract_test.cpp`, `uno_controller_test.cpp`: Cover startup parameter ranges, STOP, gyro direction/zeroing, and fault stops.
+- `check_boot.py`: Checks that Wi-Fi starts before camera initialization, the web interface has all required features and is entirely in English, and the UNO contains no ultrasonic or infrared line-following logic.
 
-## 网页 "Connection lost / NetworkError" 的原因和修复
+**These tests run on a host computer with stub libraries; they are not target-hardware builds.** This environment has no avr-gcc, so UNO Flash/SRAM usage **has not been measured**. Compile once in the Arduino IDE to check memory usage. Ultrasonic sensing, infrared sensing, black-line following, and RaceGate were removed; GreenGuide and several trigonometric functions were added.
 
-v4/v5 初版把摄像头抓图 + JPEG 解码（每帧 100 ms 以上）、预览图发送（几十 KB 阻塞写）和网页服务全放在同一个 `loop()` 里，手机一次慢速下载预览图就会让 /status、/start 请求超时或被重置，页面报 NetworkError。F8 没有这个问题，因为它把抓图和预览放在独立任务、预览图用单独的端口。现在照 F8 的做法：
+## Web "Connection lost / NetworkError": Cause and Fix
 
-- 抓图 + 颜色分析在独立任务（`captureTask`）；预览图由端口 81 的独立服务器在自己的任务里分块发送，控制页面（端口 80）不再被阻塞。
-- 所有发往 UNO 的串口包经过互斥锁（`sendUno`），网页命令和 N261 不会互相打断。
-- 网页轮询改为"上一次完成后再发下一次"，带 3 秒超时；连续 3 次失败才提示，不再叠加请求。预览图加载完再请求下一张。
-- 关闭 Wi-Fi 省电（`WiFi.setSleep(false)`）。
-- 如果仍然偶尔断：多半是供电（电机启动拉低电压让 ESP32 掉电重启，串口监视器会看到 brownout），不是代码。
+The initial v4/v5 implementation ran camera capture, JPEG decoding (over 100 ms per frame), preview transmission (blocking writes of tens of KB), and web servicing in the same `loop()`. A single slow preview download on a phone could time out or reset `/status` and `/start` requests, producing NetworkError. F8 avoided this by using separate tasks for capture and preview, plus a separate preview port. The current implementation follows that approach:
 
-## 第一次实车日志的结论（陀螺仪方向反了）
+- Capture and color analysis run in a separate task (`captureTask`). A separate server on port 81 sends preview images in chunks from its own task, keeping the control page on port 80 responsive.
+- All serial packets sent to the UNO pass through a mutex (`sendUno`), preventing web commands and N261 packets from interrupting each other.
+- Web polling waits for the previous request to finish before sending another, with a 3-second timeout. An error is shown only after three consecutive failures, and requests no longer accumulate. The next preview image is requested only after the previous one finishes loading.
+- Wi-Fi power saving is disabled with `WiFi.setSleep(false)`.
+- If occasional disconnects remain, the likely cause is power: motor startup may pull the supply voltage low enough to reset the ESP32. A brownout message in the serial monitor indicates this problem.
 
-日志里车一开始 PWM 左 41 / 右 65（左轮慢，实际向左转），但 yaw 却从 0 一路变成 -16°、-90°、-180°；摄像头里红牌的 x 也在向右移（车确实在向左转）。也就是**实际向左转时 yaw 读成负数**：陀螺仪符号反了。航向控制器因此变成"越纠正越偏"（正反馈），先是在 SEEK 里被画面左边缘的绿牌引得偏 15°，之后一进入 PASS（要求回到车道航向）就一路打转到 ±180° 来回抖。不是红牌引起的，红牌只是恰好在那时出现。
+## Findings from the First Hardware Logs: Reversed Gyro Direction
 
-已做的修改：
-- 默认陀螺仪符号改为 +1（网页 Gyro 里是 Normal (+1)，可改 Inverted (-1)；ESP32 会保存并在 UNO 重启后重发）。**上车前仍要手测**：停车，用手把车头向左转，网页 Yaw 必须变正。
-- 新增保护：每 1 秒比较"轮子指令让车转了多少度"和"陀螺仪实际读到多少度"，方向相反且超过阈值就立即停车，故障 `GYRO DIRECTION INVERTED`，不会再原地转圈。仿真里用反向陀螺仪验证了：开始修正航向后很快停车，最大偏转不到 40°。
-- 只有"画面左边缘、较大的绿色块"才会触发 SEEK 里的 15° 偏转，右边缘的小绿点（日志里有很多背景噪点）不再触发。
+At the beginning of the log, the left/right PWM values were 41/65: the left wheel was slower, so the car was physically turning left. However, yaw moved from 0 to −16°, −90°, and −180°. The red sign's x-coordinate also moved right in the camera image, confirming the left turn. In other words, **a physical left turn produced negative yaw**, indicating a reversed gyro sign.
 
-## 已知局限
+This turned heading correction into positive feedback: the more the controller corrected, the farther it deviated. A green sign at the left image edge first induced a 15° turn in SEEK. Entering PASS then required returning to the lane heading, causing continuous rotation and oscillation around ±180°. The red sign happened to appear at that time; it did not cause the behavior.
 
-- 位置来自 PWM 里程 + 陀螺仪（没有编码器），牌位置来自色块宽度；牌必须比较宽才能估距，窄牌/远牌误差大。
-- 相机帧到达 UNO 时约有 0.15–0.25 s 延迟，快速运动时会增加位置误差；速度从 65 起试。
-- 每个颜色只上报最大的一块：绿牌排得很密时，只有最近的一块会被看到。
-- 牌排如果急转弯或左右错位很大（相邻牌横向偏差 > 约 25 cm / 50 cm 行程），车道修正跟不上，可能擦碰。
+Changes made:
 
+- Set the default gyro sign to +1, shown as Normal (+1) in the web interface's Gyro section. Inverted (−1) remains available. The ESP32 saves the setting and resends it after a UNO restart. **Still verify by hand before driving:** with the car stopped, turn it left and confirm that web Yaw becomes positive.
+- Added a guard that compares the rotation implied by wheel commands with the rotation measured by the gyro every second. Opposite directions beyond the threshold trigger an immediate stop with `GYRO DIRECTION INVERTED`, preventing continued circling. A simulation with a reversed gyro stopped shortly after heading correction began, with maximum deviation below 40°.
+- Only a sufficiently large green blob at the **left image edge** can trigger the 15° SEEK adjustment. Small green dots at the right edge, which appeared frequently as background noise in the logs, no longer trigger it.
 
-## 更新记录 2：log1 / camera1.csv + log2.csv 分析后
+## Known Limitations
 
-**数据显示的事实**
-- 红色**被识别到了**：camera1.csv 第 391–402 帧连续 12 帧有红色（红色像素最多 1099，宽度 30→90‰，横向位置 465→285‰）。log2.csv 里 `target_kind` 也在 t=114703 变成 2（红）。
-- 红色在第 402 帧之后突然消失，之后 8 秒都没再出现，说明车已经到了红牌旁边。
-- log2 最后的 `state=0, fault=0` 是网页 STOP（N100）造成的，不是程序自己停的（程序自己停在红牌后应为 state=2）。
-- 红牌的"宽度→距离"估算严重偏大：红色 12 帧里车只走了约 57 cm，宽度却从 30‰ 涨到 90‰，反推红色区域的有效宽度只有约 3 cm，而绿牌约 7.5 cm。程序按同样宽度换算，认为红牌在 270 cm，实际在约 200 cm，车早已开过红牌却还以为没到。
-- 第 2 块绿牌（约 125 cm，与第 1 块相距约 65 cm）没有被单独计数（车从旁边直接过去了），所以 signs_passed 少算一块，不影响停车。
+- Position comes from PWM-based odometry and the gyro, without encoders. Sign positions come from blob width. Signs need sufficient apparent width for useful distance estimates; narrow or distant signs produce larger errors.
+- Camera frames reach the UNO with approximately 0.15–0.25 s of latency, increasing position error during fast motion. Start testing at a speed setting of 65.
+- Only the largest blob of each color is reported. With closely spaced green signs, only the nearest may be detected.
+- Sharp bends or large lateral offsets in the sign row can exceed the lane correction's ability to track it. Adjacent-sign offsets greater than roughly 25 cm over 50 cm of travel may cause contact with signs.
 
-**修改（只涉及 UNO 代码）**
-- 同一块牌的判定半径随距离放大（距离的 45%，最小 50 cm）；同一块牌的多次估计加权平均（近处权重大）。
-- 红色离最近绿色估计 25 cm 以内就选红；接近"绿色"目标时若同一位置也看到红色，改为红色目标。
-- 直行（PASS）阶段加入小的航向积分项（MapConfig.h: HEADING_I_PWM_PER_DEG_S，设 0 关闭）。
-- GreenGuide.h：红牌连续被看到 ≥3 帧、宽度 ≥50‰、位置在画面左侧且没有从左边缘出去，之后突然消失 ≥0.9 秒 → 认为红牌就在车旁边，改为"再直行 25+50 cm 后停车"。这条规则不依赖宽度换算的距离（MapConfig.h: RED_LEFT_VIEW_AHEAD_CM）。
-- tests/red_leave_test.cpp：用 camera1.csv 的红色帧重放，没有这条规则会冲过头，有规则则停车。
+## Update 2: Analysis of log1 / camera1.csv and log2.csv
 
-**已知限制**：如果红牌的有效宽度远小于绿牌，而且是从画面左边缘离开（不是突然消失），仅靠距离估算会多开 100 cm 以上（仿真 "narrow red 0.35" 变体，只显示不判定）。再测时请把 camera.csv 和 log.csv 一起保存。
+**What the data shows**
 
+- Red **was detected**: camera1.csv frames 391–402 contained red for 12 consecutive frames, with up to 1,099 red pixels, width increasing from 30 to 90‰, and horizontal position moving from 465 to 285‰. In log2.csv, `target_kind` also changed to 2 (red) at `t=114703`.
+- Red disappeared abruptly after frame 402 and did not reappear for eight seconds, indicating that the car had reached the side of the red sign.
+- The final `state=0, fault=0` in log2 resulted from the web STOP command (N100), rather than an automatic stop. An automatic stop after the red sign should produce `state=2`.
+- Red-sign distance was severely overestimated from width. During the 12 red frames, the car traveled only about 57 cm while blob width increased from 30 to 90‰. This implies an effective red-region width of about 3 cm, compared with approximately 7.5 cm for green. Using the same width for both colors made the firmware estimate the red sign at 270 cm when it was actually around 200 cm. The car had already passed it while the controller still believed it was ahead.
+- The second green sign, around 125 cm and about 65 cm from the first, was passed without being counted separately. This reduced `signs_passed` by one but did not affect stopping.
 
-## 更新记录 3：log3 / camera2.csv 之后
+**Changes (UNO code only)**
 
-- log3：小车这次**自己停了**（state=2, phase=4, fault=0，x=317.8 cm），用户实测停在红牌后约 15–20 cm。
-- 红牌大约是绿牌的 2/3：新增 `RED_SIZE_RATIO=0.67`（MapConfig.h），红色的宽度→距离估算按 2/3 宽度换算。
-- 牌子斜着看时宽度会缩小，宽度本来就是不准的距离线索，所以：绿/红的方位（blob 中心）用来定方向，宽度只作粗略距离；红色"突然消失"规则不依赖宽度。
-- 尝试过用多帧方位 + 里程计做三角定位（最小二乘），在仿真里比现在的方法更差（里程计/航向抖动使短基线不稳定），已放弃，没有放进固件。
-- ESP32 的 camera.csv 末尾新增 4 列：绿/红色块的上沿和高度（green_top_pm,green_h_pm,red_top_pm,red_h_pm），用来判断红色突然消失是否因为被检测区域的下边界（图像高度 90%）切掉。需要重新烧 ESP32。
-- 仿真新增变体：红牌 2/3 大小（现在是默认）、红牌与绿牌同样大小（仅提示，不判定：红牌估计偏近，会停在红牌旁而不是之后）、斜放的牌（仅提示：最近侧距约 3 cm，可能擦到牌）。
+- Scale the same-sign matching radius with distance: 45% of distance, with a minimum of 50 cm. Combine repeated position estimates using a weighted average, giving closer observations more weight.
+- Prefer red when its estimate is within 25 cm of the nearest green estimate. When approaching a green target, switch it to red if red is also detected at the same location.
+- Add a small heading integral term during straight driving (PASS), configured by `HEADING_I_PWM_PER_DEG_S` in `MapConfig.h`; set it to 0 to disable it.
+- In `GreenGuide.h`, if red is seen for at least three consecutive frames, is at least 50‰ wide, is on the left side of the image, and then disappears for at least 0.9 s without leaving through the left edge, treat it as being beside the car and stop after another 25+50 cm of straight travel. This rule does not depend on width-based distance estimation (`RED_LEFT_VIEW_AHEAD_CM` in `MapConfig.h`).
+- `tests/red_leave_test.cpp` replays the red frames from camera1.csv. Without this rule, the car overshoots; with it, the car stops.
 
+**Known limitation:** If the red sign's effective width is much smaller than the green signs' and it exits through the left image edge instead of disappearing abruptly, distance estimation alone can cause more than 100 cm of overshoot. The simulation's "narrow red 0.35" variant reports this behavior without asserting a pass/fail result. Save camera.csv and log.csv together for the next test.
 
-## 更新记录 4：log4 / camera3_1.csv（红牌 3 cm，绿牌 4 cm）
+## Update 3: After log3 / camera2.csv
 
-- log4：车自己停了（state=2），停在 x=307.6，超过红牌 33 cm（红牌约在 x≈275）。原因：红色目标位置来自宽度估算（258.9），比真实偏近约 16 cm，再加上通过边距 50 cm。
-- 红色在最后一帧时宽度 140‰、位置 270‰、块的下沿只在图像 71%（不是被 90% 的下边界切掉），然后突然消失。同时红色像素数在最后 1 帧减半，推测是红牌进入阴影/反光变暗（红色阈值 r>=60 以下），不是几何原因。此时红牌在车前方约 60 cm（log4）/ 75 cm（log3）。
-- 修改（MapConfig.h，UNO）：
-  - `RED_SIZE_RATIO=0.75`（红 3 cm / 绿 4 cm）；
-  - `RED_PASS_MARGIN_CM=40`：用宽度估算红牌位置时，停在估算位置后 40 cm（原来 50）；
-  - 红色突然消失时：红牌 = 最后看到红色的位置 + `RED_VANISH_AHEAD_CM=64`，再直行 `RED_VANISH_MARGIN_CM=14` cm 后停车（不再取"估算位置"和这个位置中较近的那个，直接用消失位置）。
-  - 调整方法：如果停在红牌前面，加大 RED_VANISH_MARGIN_CM；如果超过太多，减小它（或减小 RED_VANISH_AHEAD_CM）。
-- 回放测试（tests/red_leave_test.cpp）用 log4 的位置和 camera3_1 的红色帧：车停在约 x=300（红牌约 x=275），即超过红牌约 20 cm。
-- 仿真新增"红牌在离车 60 cm 处消失"变体；红牌与绿牌同样大小/斜放的牌/特别窄的红牌（0.35）仅提示不判定。
+- In log3, the car **stopped automatically** (`state=2, phase=4, fault=0`, `x=317.8 cm`). The user measured the stopping position at approximately 15–20 cm beyond the red sign.
+- The red sign was about two-thirds the size of a green sign. Added `RED_SIZE_RATIO=0.67` in `MapConfig.h`, scaling red width-to-distance estimation to two-thirds of the green width.
+- Viewed at an angle, signs appear narrower, making width an unreliable distance cue. Green/red bearings (blob centers) determine direction, while width provides only a rough distance estimate. The abrupt-red-disappearance rule does not depend on width.
+- Multi-frame bearing triangulation with odometry and least squares was tried but performed worse in simulation than the current method. Odometry and heading noise made the short baseline unstable, so the approach was abandoned and is not included in the firmware.
+- Added four columns at the end of the ESP32's camera.csv: green/red blob top and height (`green_top_pm`, `green_h_pm`, `red_top_pm`, `red_h_pm`). These help determine whether red disappeared because it was clipped by the detection region's lower boundary at 90% of image height. Reflash the ESP32 to use them.
+- Added simulation variants for a two-thirds-size red sign (now the default), a red sign the same size as green (informational only: the red estimate is too close, so the car stops beside it instead of beyond it), and angled signs (informational only: minimum lateral clearance is about 3 cm, so contact is possible).
 
-## 5. 第五次更新（log6/log7 + camera4/camera5 的分析）
+## Update 4: log4 / camera3_1.csv (3 cm Red Sign, 4 cm Green Signs)
 
-日志显示的问题与处理：
-1. **红牌总是在图像左侧约 26–28% 处“消失”**（5 次运行都一样）：左侧有镜头暗角/白平衡偏差，红牌变暗、饱和度变低，红色检测失败。
-   ESP32 `RedDetector.h` 新增 `redPixelDim`，`RoiCamera.h` 只对图像左 34% 使用放宽的红色阈值。**需要重新烧录 ESP32。**
-2. **停得太远（超过红牌约 30 cm）**：红牌消失时它大约还在最后一次看到位置前方 48 cm，原来按 64 cm + 14 cm 计算。
-   现在 `RED_VANISH_AHEAD_CM=48`、`RED_VANISH_MARGIN_CM=10`。
-3. **偏离直线 / 目标突然跳变**：画面右边缘总有绿色杂物（cx 880–960），一帧就会把目标换成它。
-   `locate()` 和红色记录现在忽略“在小车朝向右侧超过 10°”的色块（`MAX_SIGN_RIGHT_DEG`），
-   “更近的牌出现”必须连续 2 帧一致才会替换目标。
-4. **马达偏向一侧**：航向积分项增益 0.25→0.7，上限 14→22，仅在 SEEK/PASS 且误差<12° 时累积，其它阶段保持不衰减。
-5. **Sign width 请保持 10 cm**：它不是真实宽度，而是“相机等效比例”（含光晕和阈值外扩）。改成 4 cm 会让所有距离估计缩小 2.5 倍，
-   小车以为牌子还很远/已经过了，侧向避让来不及 → 撞牌。Sign clearance 只决定与牌子的侧向距离，不影响何时停车。
+- In log4, the car stopped automatically (`state=2`) at `x=307.6`, approximately 33 cm beyond the red sign at `x≈275`. The width-based red-target estimate was 258.9, about 16 cm closer than the true position, followed by the 50 cm passing margin.
+- In its final frame, red was 140‰ wide at horizontal position 270‰, with the blob's lower edge at only 71% of image height. It was not clipped by the 90% lower boundary, but then disappeared abruptly. The red-pixel count also halved in the last frame. This suggests shadow or reflection darkened the sign below the `r>=60` red threshold, rather than a geometric disappearance. At that moment, the red sign was approximately 60 cm ahead of the car in log4 and 75 cm ahead in log3.
+- Changes in `MapConfig.h` on the UNO:
+  - `RED_SIZE_RATIO=0.75` for a 3 cm red sign and 4 cm green signs.
+  - `RED_PASS_MARGIN_CM=40`: when using a width-based red-sign position estimate, stop 40 cm beyond it instead of 50 cm.
+  - After an abrupt red disappearance, set the red-sign position to the car's last-red-observation position plus `RED_VANISH_AHEAD_CM=64`, then stop `RED_VANISH_MARGIN_CM=14` cm beyond that point. Use this disappearance-based position directly instead of choosing the nearer of it and the previous estimated position.
+  - Tuning: if the car stops before the red sign, increase `RED_VANISH_MARGIN_CM`. If it overshoots too far, reduce that value or reduce `RED_VANISH_AHEAD_CM`.
+- The replay test (`tests/red_leave_test.cpp`) uses the positions from log4 and red frames from camera3_1. The car stops around `x=300`, with the red sign around `x=275`, reported as roughly 20 cm beyond the sign.
+- Added a simulation variant in which red disappears 60 cm ahead of the car. Same-size red/green signs, angled signs, and an especially narrow red sign (0.35) remain informational cases without pass/fail assertions.
 
-测试：`bash tests/run_tests.sh`（主机桩测试，不是目标板编译）。新增“右边缘杂物”仿真，红牌消失距离改为 48 cm，
-并加入 log7 的真实帧回放（预期停在红牌后 3–25 cm）。
+## Update 5: Analysis of log6/log7 and camera4/camera5
 
-## 6. 第六次更新（log8/log9 + camera6/camera7，实验室长距离测试）
+Issues shown by the logs and the corresponding changes:
 
-1. **长距离向目标偏移**：日志里 PASS 阶段车头一直 +6…+9°（P 控制的稳态误差，积分项很弱），连续走 6 s 就横移 13 cm，最后一次撞到红牌。
-   - 新增“横向保持”：进入 PASS 时记住车当时的横向位置，在 SEEK / PASS 期间用 `LINE_GAIN_DEG_PER_CM=0.5`（最大 ±10°）把车拉回这条线。
-   - 航向积分增益 0.7→1.0，上限 22→28。
-   - 估计出的牌子排向（每次日志都比起始方向偏左 3–5°）现在更快被采用：`LANE_LEARN_GAIN` 0.3→0.6（仿真里 0.6 全面优于 0.3）。
-2. **红牌更精确停车**：目标为红牌时速度乘 `RED_SPEED_K=0.70`，高速下停得更准。
-3. **新增网页选项“Signs stand on the car's: LEFT / RIGHT”**（默认 LEFT）。右侧时 UNO 把图像 x、y、yaw、云台角度镜像后用同一套左侧逻辑，
-   输出的目标航向再镜像回来；SEARCH 的云台扫描与原地转向也镜像。云台角度现在是“正数 = 朝向牌子一侧”。N101 增加字段 `D`（0 左 / 1 右，缺省 0）。
-   telemetry / log.csv 里 target_y 已还原为真实坐标（右侧时为负）。
-4. 红色左侧放宽阈值同时用于图像两端 1/3（右侧模式也适用）。
-测试：新增“右侧”仿真（含云台 +15°、马达偏置、搜索）和“高速 95–105 PWM”仿真，全部通过；相机帧间隔改为实测的 270 ms 时仿真结果同样通过。
-未验证：以上仅为主机桩 + 仿真，没有在小车和板子上跑过，也没有 avr-gcc 编译。
+1. **Red consistently disappeared around 26–28% of image width from the left edge**, in all five runs. Vignetting or white-balance variation on the left made the red sign darker and less saturated, causing detection to fail. Added `redPixelDim` in the ESP32's `RedDetector.h`. `RoiCamera.h` applies relaxed red thresholds only within the leftmost 34% of the image. **Reflash the ESP32.**
+2. **The car stopped too far beyond the red sign, by about 30 cm.** When red disappeared, the sign was approximately 48 cm ahead of the position where it was last seen; the previous calculation used 64 cm + 14 cm. The new values are `RED_VANISH_AHEAD_CM=48` and `RED_VANISH_MARGIN_CM=10`.
+3. **Straight-line drift and sudden target jumps:** green clutter at the right image edge (`cx` 880–960) could replace the target after a single frame. `locate()` and red tracking now ignore blobs more than 10° to the right of the car's heading (`MAX_SIGN_RIGHT_DEG`). A closer sign must be consistent for two consecutive frames before replacing the target.
+4. **Motor imbalance:** increased heading integral gain from 0.25 to 0.7 and the limit from 14 to 22. The integral accumulates only in SEEK/PASS with heading error below 12°; it is held without decay in other phases.
+5. **Keep Sign width at 10 cm.** This is an effective camera scale, including halos and threshold expansion, rather than the physical sign width. Changing it to 4 cm reduces all distance estimates by a factor of 2.5, leading to incorrect judgments about whether a sign is still ahead or has already been passed. Lateral avoidance may then start too late, causing a collision. Sign clearance controls only the lateral distance from signs; it does not affect when the car stops.
+
+Tests: `bash tests/run_tests.sh` (host tests with stubs, not target-board compilation). Added a right-edge-clutter simulation, changed the red-disappearance distance to 48 cm, and added replay of actual log7 frames, with an expected stop 3–25 cm beyond the red sign.
+
+## Update 6: log8/log9 and camera6/camera7 — Long-Distance Laboratory Tests
+
+1. **Drift toward the target over long distances:** the logs showed a persistent heading of +6 to +9° during PASS, caused by proportional-control steady-state error and a weak integral term. Over six seconds of driving, this produced 13 cm of lateral drift, and the final run hit the red sign.
+   - Added lateral position holding: record the car's lateral position on entering PASS, then use `LINE_GAIN_DEG_PER_CM=0.5`, limited to ±10°, to return to that line during SEEK/PASS.
+   - Increased heading integral gain from 0.7 to 1.0 and the limit from 22 to 28.
+   - Adopt the estimated sign-row direction more quickly. Each log estimated it at 3–5° left of the initial heading. Increased `LANE_LEARN_GAIN` from 0.3 to 0.6; simulation consistently favored 0.6.
+2. **More precise stopping at the red sign:** multiply speed by `RED_SPEED_K=0.70` when the target is red to improve stopping accuracy at higher speeds.
+3. **Added the web option "Signs stand on the car's: LEFT / RIGHT"**, defaulting to LEFT. In RIGHT mode, the UNO mirrors image x, y, yaw, and pan angle to reuse the same left-side logic, then mirrors the output target heading back. SEARCH servo scanning and in-place turning are also mirrored. Positive pan angle now means toward the sign side. N101 gains the `D` field (`0` for left, `1` for right; default `0`). The `target_y` value in telemetry / log.csv is converted back to real coordinates and is negative in RIGHT mode.
+4. The relaxed red threshold now applies to the outer third at both image edges, supporting RIGHT mode as well.
+
+Tests: added RIGHT-mode simulations, including +15° camera pan, motor bias, and search, plus high-speed simulations at 95–105 PWM. All passed. Simulations also passed when the camera-frame interval was changed to the measured 270 ms.
+
+Not yet verified: these changes have only been exercised with host stubs and simulation. They have not been run on the car or target boards, nor compiled with avr-gcc.
